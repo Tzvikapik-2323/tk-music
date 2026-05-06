@@ -2080,13 +2080,49 @@ body:not(.is-playing) .track-bars span { animation-play-state: paused; }
   text-overflow: ellipsis;
 }
 .track.playing .track-title { color: var(--brand-1); }
-.track-artist {
-  font-size: 12px;
+/* Spotify-style meta line: tiny icon + "סרטון מוזיקה" + bullet + artist */
+.track-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
   color: var(--text-3);
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+.track-meta-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.track-meta-icon svg {
+  width: 11px;
+  height: 11px;
+}
+.track-meta-type {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+.track-meta-sep {
+  flex-shrink: 0;
+  margin: 0 1px;
+  opacity: 0.7;
+}
+.track-artist {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Make sure the parent text column doesn't blow out the row width — without
+   min-width:0 the children with ellipsis overflow horizontally. */
+.track-text { min-width: 0; flex: 1; overflow: hidden; }
 
 .track-duration {
   font-size: 13px;
@@ -2863,13 +2899,54 @@ body:not(.is-playing) .track-bars span { animation-play-state: paused; }
   .card-title { font-size: 14px; }
 
   .track-list-header { display: none; }
+  /* Spotify-mobile track row: cover + (title + meta) + add-button.
+     No track number, no separate duration column — clean and tappable. */
   .track {
-    grid-template-columns: 36px 1fr 50px;
-    gap: 12px;
-    padding: 8px 6px;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    padding: 8px 4px;
+    align-items: center;
   }
-  .track-actions { display: none; }
-  .track-cover { width: 40px; height: 40px; }
+  .track-num { display: none; }
+  .track-duration { display: none; }
+  .track-actions {
+    display: flex;
+    grid-column: 2;
+    gap: 2px;
+  }
+  /* Hide the heart on mobile rows — keep only the menu (3-dot) so the layout
+     stays uncluttered. The heart still lives in the player + full-screen view. */
+  .track-actions .like-btn { display: none; }
+  .track-actions .menu-btn {
+    color: var(--text-3);
+    width: 32px;
+    height: 32px;
+  }
+  .track-info {
+    grid-column: 1;
+    gap: 12px;
+    min-width: 0;
+  }
+  .track-cover {
+    width: 48px;
+    height: 48px;
+    border-radius: 6px;
+  }
+  .track-title {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .track-meta {
+    font-size: 12.5px;
+    margin-top: 1px;
+  }
+  /* On really narrow screens, hide the "סרטון מוזיקה" label to give the
+     artist name more breathing room — the icon alone communicates the type */
+}
+@media (max-width: 380px) {
+  .track-meta-type { display: none; }
+  .track-meta-sep { display: none; }
 }
 
 @media (max-width: 480px) {

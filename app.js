@@ -898,6 +898,82 @@ function parseCSV(text) {
   return { headers, rows };
 }
 
+// Strip the noise that YouTube uploaders pile onto their video titles —
+// "(Official Music Video)", "[Official Audio]", "(Explicit)", "(4K)",
+// "| Lyric Video", "(Remastered 2011)", and the Hebrew equivalents.
+// Returns the cleaned title.
+//
+// Conservative: we only kill suffixes/parens we are SURE are noise. We don't
+// touch song-name parens like "Closer (feat. Halsey)" or "Yesterday (Remix)".
+const TITLE_NOISE_PATTERNS = [
+  // Brackets / parens with these whole phrases inside (case-insensitive)
+  /[\(\[][^()\[\]]*\b(?:official\s+(?:music\s+)?(?:video|audio|hd|4k|lyric(?:s)?)|official\s+visualizer|official\s+lyric\s+video|official\s+(?:hd\s+)?video|music\s+video|lyric\s+video|lyrics?\s+video|audio\s+only|visualizer|visualiser|color\s+coded\s+lyrics|hd\s+remaster(?:ed)?|remaster(?:ed)?\s+\d{4}|\d{4}\s+remaster(?:ed)?|hd\s+video|hq\s+audio)[^()\[\]]*[\)\]]/gi,
+  // Standalone explicit/clean tags
+  /[\(\[]\s*(?:explicit|clean|censored|uncensored|dirty|radio\s*edit|radio\s*version|extended|extended\s+version|extended\s+mix|club\s+mix|hd|4k|hq|stereo|mono)\s*[\)\]]/gi,
+  // Hebrew-language uploader noise
+  /[\(\[]\s*(?:הקליפ\s*הרשמי|הקליפ|וידאו\s*רשמי|אודיו\s*רשמי|הרשמי|רשמי|HD|איכות\s*גבוהה)\s*[\)\]]/gi,
+  // Trailing pipe/dash + noise word: "Song Title | Official Music Video"
+  /\s*[|–—-]\s*(?:official\s+(?:music\s+)?(?:video|audio|lyric\s*(?:video)?)|music\s+video|lyric\s+video|audio|visualizer|visualiser|hd|4k|hq|explicit|with\s+lyrics?|lyrics?)\s*$/gi,
+  // Trailing "Official Music Video" without separator
+  /\s+official\s+(?:music\s+)?(?:video|audio|visualizer)\s*$/gi,
+  // Producer credits — "(prod. by X)", "(produced by X)", "(prod X)"
+  /[\(\[]\s*(?:prod(?:uced)?\.?\s*(?:by\s+)?[^()\[\]]*)\s*[\)\]]/gi,
+  // Lyric tags
+  /[\(\[]\s*(?:with\s+lyrics?|lyrics?\s*video|lyrics?)\s*[\)\]]/gi,
+  // Empty parens left over after stripping (e.g. "Song ()")
+  /[\(\[]\s*[\)\]]/g,
+];
+function cleanTrackTitle(raw) {
+  if (!raw) return '';
+  let t = String(raw);
+  let prev;
+  // Run repeatedly so nested patterns ("(Official) (Audio)") all collapse
+  do {
+    prev = t;
+    for (const re of TITLE_NOISE_PATTERNS) t = t.replace(re, '');
+  } while (t !== prev);
+  return t.replace(/\s{2,}/g, ' ').replace(/^[\s|–—-]+|[\s|–—-]+$/g, '').trim();
+}
+
+// YouTube uploads often put the artist into the title as "Artist - Song" while
+// the channel title is something like "ArtistVEVO" or "Artist - Topic". Pull
+// the actual song name out so the row reads cleanly.
+//
+// Returns { displayTitle, displayArtist } — both already cleaned of noise.
+// Falls back gracefully when the title doesn't follow that pattern.
+function splitArtistFromTitle(rawTitle, rawArtist) {
+  const cleanedArtist = cleanArtistName(rawArtist) || '';
+  const cleaned = cleanTrackTitle(rawTitle) || '';
+
+  // Look for a clear "Artist - Song" or "Artist – Song" or "Artist | Song"
+  // separator. Use the first one only (some titles have multiple dashes).
+  const m = cleaned.match(/^\s*(.+?)\s+[-–—|]\s+(.+?)\s*$/);
+  if (m) {
+    const left = m[1].trim();
+    const right = m[2].trim();
+    const a = cleanedArtist.toLowerCase();
+    const lLow = left.toLowerCase();
+    // If the left side matches/contains the channel artist, the right side
+    // is the song name. (Or vice versa for Hebrew RTL uploads.)
+    if (a && (lLow === a || lLow.includes(a) || a.includes(lLow))) {
+      return { displayTitle: right, displayArtist: cleanedArtist || left };
+    }
+    // RTL case — many Hebrew artists upload as "Song - Artist"
+    const rLow = right.toLowerCase();
+    if (a && (rLow === a || rLow.includes(a) || a.includes(rLow))) {
+      return { displayTitle: left, displayArtist: cleanedArtist || right };
+    }
+    // No clear channel match → use "Artist - Song" convention (universal on
+    // YouTube). The channel name is treated as auxiliary uploader info.
+    // We prefer the title-derived artist because it's far more accurate than
+    // a label/VEVO channel name (e.g. "Drake - God's Plan" uploaded by
+    // "DrakeVEVO" → user wants to see artist=Drake, not DrakeVEVO).
+    return { displayTitle: right, displayArtist: left };
+  }
+  // No separator → the whole cleaned string is the title
+  return { displayTitle: cleaned, displayArtist: cleanedArtist };
+}
+
 // Render an artist string ("Sia, Sean Paul" or "Eminem") as one or more
 // clickable spans. Each clickable span navigates to that artist's category
 // page via a delegated click handler on document.
@@ -1305,14 +1381,19 @@ const Player = {
       if (npEmpty) npEmpty.hidden = false;
       return;
     }
-    $('#player-title').textContent = t.title;
-    $('#player-artist').innerHTML = renderClickableArtists(t.artist);
+    // Strip uploader noise ("Official Music Video" etc.) and split a baked-in
+    // artist out of the YouTube title so the player reads cleanly.
+    const { displayTitle: nowTitle, displayArtist: nowArtist } = splitArtistFromTitle(t.title, t.artist);
+    const playerTitleClean = nowTitle || cleanTrackTitle(t.title) || t.title;
+    const playerArtistClean = nowArtist || cleanArtistName(t.artist) || t.artist;
+    $('#player-title').textContent = playerTitleClean;
+    $('#player-artist').innerHTML = renderClickableArtists(playerArtistClean);
     $('#player-art').style.backgroundImage = `url(${t.thumbnail})`;
     $('#player-art').innerHTML = '';
     $('#player-like').classList.toggle('liked', Player.isLiked(t.id));
     // Mirror to full-screen player + mini-bar liked state
-    const fpT = $('#fp-title'); if (fpT) fpT.textContent = t.title;
-    const fpA = $('#fp-artist'); if (fpA) fpA.innerHTML = renderClickableArtists(t.artist);
+    const fpT = $('#fp-title'); if (fpT) fpT.textContent = playerTitleClean;
+    const fpA = $('#fp-artist'); if (fpA) fpA.innerHTML = renderClickableArtists(playerArtistClean);
     const fpArt = $('#fp-art');
     if (fpArt) {
       fpArt.style.backgroundImage = `url(${t.thumbnail})`;
@@ -1325,8 +1406,8 @@ const Player = {
     if (npContent && npEmpty) {
       npEmpty.hidden = true;
       npContent.hidden = false;
-      $('#now-panel-title').textContent = t.title;
-      $('#now-panel-artist').innerHTML = renderClickableArtists(t.artist);
+      $('#now-panel-title').textContent = playerTitleClean;
+      $('#now-panel-artist').innerHTML = renderClickableArtists(playerArtistClean);
       // Show hqdefault immediately, then upgrade to HD (maxresdefault) if available
       upgradeYouTubeThumbHD(t.id, $('#now-panel-art'), t.thumbnail);
       $('#now-panel-like').classList.toggle('liked', Player.isLiked(t.id));
@@ -2942,7 +3023,14 @@ const Views = {
   },
 
   renderTrackList(parent, tracks, opts = {}) {
-    parent.innerHTML = tracks.map((t, i) => `
+    parent.innerHTML = tracks.map((t, i) => {
+      // Strip uploader noise ("Official Music Video", "Explicit", etc.) and
+      // pull the artist name out of the title when the title is shaped like
+      // "Artist - Song". Fallback gracefully when it isn't.
+      const { displayTitle, displayArtist } = splitArtistFromTitle(t.title, t.artist);
+      const cleanedTitle = displayTitle || cleanTrackTitle(t.title) || t.title || '';
+      const artistForRow = displayArtist || cleanArtistName(t.artist) || t.artist || '';
+      return `
       <div class="track" data-id="${escapeHtml(t.id)}" data-i="${i}">
         <div class="track-num">
           <span class="track-num-text">${i + 1}</span>
@@ -2952,8 +3040,15 @@ const Views = {
         <div class="track-info">
           <div class="track-cover" style="background-image:url(${escapeHtml(t.thumbnail)})"></div>
           <div class="track-text">
-            <div class="track-title">${escapeHtml(t.title)}</div>
-            <div class="track-artist">${renderClickableArtists(t.artist)}</div>
+            <div class="track-title" title="${escapeHtml(cleanedTitle)}">${escapeHtml(cleanedTitle)}</div>
+            <div class="track-meta">
+              <span class="track-meta-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="8 5 19 12 8 19 8 5"/></svg>
+              </span>
+              <span class="track-meta-type">סרטון מוזיקה</span>
+              <span class="track-meta-sep">·</span>
+              <span class="track-artist">${renderClickableArtists(artistForRow)}</span>
+            </div>
           </div>
         </div>
         <div class="track-duration">${formatTime(t.duration)}</div>
@@ -2966,7 +3061,8 @@ const Views = {
           </button>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
 
     parent.querySelectorAll('.track').forEach((el) => {
       el.addEventListener('click', (ev) => {
