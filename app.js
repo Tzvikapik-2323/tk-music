@@ -4,10 +4,20 @@
 
 'use strict';
 
-/* ----- Invidious API instances (primary, no key required, open CORS) ----- */
+/* ----- Invidious API instances (primary, no key required, open CORS) -----
+   Listed in roughly preferred order — the search code rotates through them
+   and remembers whichever responded last, so the next call starts there.
+   Multiple endpoints = resilience: if one is down or rate-limiting (common
+   during bulk imports like Spotify CSV → 50+ searches), the others kick in. */
 const INVIDIOUS_INSTANCES = [
   'https://invidious.darkness.services',
   'https://invidious.f5.si',
+  'https://yewtu.be',
+  'https://invidious.privacyredirect.com',
+  'https://inv.tux.pizza',
+  'https://invidious.fdn.fr',
+  'https://invidious.protokolla.fi',
+  'https://invidious.nerdvpn.de',
 ];
 
 /* ----- YouTube Data API v3 (optional power-user path) ----- */
@@ -5262,12 +5272,30 @@ const UI = {
           showToast('הקובץ ריק או לא תקין');
           return;
         }
-        // Extract title + artist from common Exportify column names
+        // Extract title + artist from common Exportify column names. We also
+        // do a fuzzy lookup so weird-cased headers ("track_name", "TRACK NAME",
+        // "name") still resolve correctly. Songs with a title but no artist
+        // are KEPT — we'll search YouTube by title alone as a fallback rather
+        // than silently dropping them like the old code did.
+        const lookupCol = (row, candidates) => {
+          for (const c of candidates) {
+            if (row[c] != null && String(row[c]).trim()) return String(row[c]).trim();
+          }
+          // Fuzzy: lowercase + strip non-letters
+          const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+          const keys = Object.keys(row);
+          for (const c of candidates) {
+            const want = norm(c);
+            const k = keys.find((kk) => norm(kk) === want);
+            if (k && String(row[k]).trim()) return String(row[k]).trim();
+          }
+          return '';
+        };
         const songs = rows.map((r) => ({
-          title: r['Track Name'] || r['Track name'] || r['track_name'] || r['Name'] || '',
-          artist: r['Artist Name(s)'] || r['Artist name(s)'] || r['Artist Names'] || r['Artist'] || r['artist_names'] || '',
-          album: r['Album Name'] || r['Album'] || '',
-        })).filter((s) => s.title && s.artist);
+          title: lookupCol(r, ['Track Name', 'Track name', 'track_name', 'Name', 'Title', 'Song']),
+          artist: lookupCol(r, ['Artist Name(s)', 'Artist name(s)', 'Artist Names', 'Artist', 'artist_names', 'Artists', 'Artist(s)', 'Album Artist Name(s)']),
+          album: lookupCol(r, ['Album Name', 'Album']),
+        })).filter((s) => s.title); // require only a title — artist is optional
 
         if (!songs.length) {
           showToast('לא נמצאו שירים תקינים בקובץ');
@@ -5356,27 +5384,39 @@ const UI = {
       return score;
     };
 
-    // One song → return matched track (or null). Tries strict query, then loose.
+    // One song → return { track, reason }. Tries strict query, then loose.
     // Pass unfiltered:true so the music filter doesn't discard a perfectly
     // valid song just because its YouTube top-result has unusual metadata.
     const findBestMatch = async (song) => {
+      // Build queries: full strict, normalized, title-only, and (NEW) just
+      // the first word of the artist + title for songs with featured artists
+      // ("Drake, Future, Young Thug" → "Drake Title").
+      const firstArtist = (song.artist || '').split(/[,&]|\bfeat\b|\bft\b/i)[0].trim();
       const queries = [
         `${song.artist} ${song.title}`.trim(),
+        firstArtist && firstArtist !== song.artist
+          ? `${firstArtist} ${song.title}`.trim()
+          : null,
         // Loose fallback — drop parenthetical extras from title
         `${song.artist} ${normalize(song.title)}`.trim(),
-        // Last resort — just the title
+        // Last resort — just the title (helps when artist text is weird)
         song.title.trim(),
-      ];
+      ].filter(Boolean);
+
       // Track the best result across all query attempts so we can use it as
       // a final fallback even when the score is low.
       let bestEverResult = null;
       let bestEverScore = -Infinity;
+      let lastError = null;
+      let anyResultsSeen = false;
+
       for (const q of queries) {
-        // Retry transient failures up to 2 times with a short backoff
-        for (let attempt = 0; attempt < 2; attempt++) {
+        // Retry transient failures up to 3 times with a short backoff
+        for (let attempt = 0; attempt < 3; attempt++) {
           try {
             const results = await Search.query(q, { unfiltered: true });
             if (results && results.length) {
+              anyResultsSeen = true;
               const ranked = results
                 .map((r) => ({ r, s: scoreMatch(r, song) }))
                 .sort((a, b) => b.s - a.s);
@@ -5386,48 +5426,55 @@ const UI = {
                 bestEverResult = top.r;
               }
               // Strong match — short-circuit and return immediately
-              if (top && top.s >= 12) return top.r;
+              if (top && top.s >= 12) return { track: top.r, reason: 'matched' };
               // Weak match — try the next fallback query
               break;
             }
             break; // empty results → next fallback query
           } catch (e) {
+            lastError = e;
             // Transient error — wait and retry
-            await new Promise((r) => setTimeout(r, 400));
+            await new Promise((r) => setTimeout(r, 500 + attempt * 250));
           }
         }
       }
       // Final fallback: if no query produced a strong score, use the best
       // candidate we've seen across all attempts. Better an imperfect match
       // than losing the song from the playlist entirely.
-      return bestEverResult;
+      if (bestEverResult) return { track: bestEverResult, reason: 'fuzzy' };
+      if (lastError && !anyResultsSeen) return { track: null, reason: 'network' };
+      return { track: null, reason: 'no_results' };
     };
 
-    // Process one song: search + add to playlist if found
+    // Process one song: search + add to playlist if found.
+    // Returns { ok, reason } so the caller can record WHY a song failed —
+    // 'no_results' (YouTube returned nothing), 'network' (Invidious flake),
+    // or 'matched' / 'fuzzy' on success.
     const processSong = async (song) => {
-      const ipNow = $('#ip-now'); if (ipNow) ipNow.textContent = `🔍 ${song.artist} — ${song.title}`;
+      const ipNow = $('#ip-now'); if (ipNow) ipNow.textContent = `🔍 ${song.artist || '?'} — ${song.title}`;
       try {
-        const best = await findBestMatch(song);
-        if (best) {
+        const { track, reason } = await findBestMatch(song);
+        if (track) {
           const fresh = Playlists.get(playlist.id);
-          if (fresh && !fresh.tracks.some((t) => t.id === best.id)) {
-            fresh.tracks.push(best);
+          if (fresh && !fresh.tracks.some((t) => t.id === track.id)) {
+            fresh.tracks.push(track);
             try { Storage.savePlaylists(); } catch (e) {}
-            return true;
           }
-          return true; // already in playlist counts as success
+          return { ok: true, reason };
         }
-      } catch (_) { /* fall through to fail */ }
-      return false;
+        return { ok: false, reason };
+      } catch (e) {
+        return { ok: false, reason: 'error' };
+      }
     };
 
     // Sequential pass with a tiny inter-song delay (politeness to Invidious;
     // burst requests sometimes get rate-limited).
     for (const song of songs) {
       if (cancelled) break;
-      const ok = await processSong(song);
-      if (ok) added++;
-      else { failed++; failedSongs.push(song); }
+      const result = await processSong(song);
+      if (result.ok) added++;
+      else { failed++; failedSongs.push({ ...song, _reason: result.reason }); }
 
       done++;
       const fill = $('#ip-fill'); if (fill) fill.style.width = `${(done / total) * 100}%`;
@@ -5447,13 +5494,46 @@ const UI = {
       failedSongs.length = 0;
       for (const song of retryList) {
         if (cancelled) break;
-        await new Promise((r) => setTimeout(r, 250));
-        const ok = await processSong(song);
-        if (ok) {
+        await new Promise((r) => setTimeout(r, 350));
+        const result = await processSong(song);
+        if (result.ok) {
           added++; failed--;
           const a = $('#ip-added'); if (a) a.textContent = added;
           const f = $('#ip-failed'); if (f) f.textContent = failed;
         } else {
+          failedSongs.push({ ...song, _reason: result.reason });
+        }
+      }
+    }
+
+    // Third pass — give up the strict matching and just take the FIRST
+    // YouTube result for any song still failed with 'no_results' or 'fuzzy
+    // match below threshold'. We now know the user wanted these songs and
+    // we didn't find a great match, but a "good enough" video is better
+    // than nothing.
+    if (!cancelled && failedSongs.length) {
+      const ipNow = $('#ip-now'); if (ipNow) ipNow.textContent = `🛟 ניסיון אחרון (${failedSongs.length} שירים)...`;
+      const lastChance = [...failedSongs];
+      failedSongs.length = 0;
+      for (const song of lastChance) {
+        if (cancelled) break;
+        await new Promise((r) => setTimeout(r, 350));
+        try {
+          // Try the simplest possible query — title only, no scoring
+          const results = await Search.query(song.title.trim(), { unfiltered: true });
+          if (results && results.length) {
+            const fresh = Playlists.get(playlist.id);
+            if (fresh && !fresh.tracks.some((t) => t.id === results[0].id)) {
+              fresh.tracks.push(results[0]);
+              try { Storage.savePlaylists(); } catch (e) {}
+            }
+            added++; failed--;
+            const a = $('#ip-added'); if (a) a.textContent = added;
+            const f = $('#ip-failed'); if (f) f.textContent = failed;
+          } else {
+            failedSongs.push(song);
+          }
+        } catch (e) {
           failedSongs.push(song);
         }
       }
@@ -5461,12 +5541,18 @@ const UI = {
 
     UI.renderSidebar();
 
-    // Final summary — list which songs failed so the user can manually search
+    // Final summary — list which songs failed AND why so the user can debug
+    const reasonLabel = (r) => ({
+      no_results: 'לא נמצא ב-YouTube',
+      network: 'שגיאת רשת',
+      error: 'שגיאה',
+      fuzzy: 'התאמה חלשה',
+    }[r] || r || '');
     const failedList = failedSongs.length
       ? `<details style="margin-top:14px;color:var(--text-2);font-size:13px;">
-           <summary style="cursor:pointer;color:var(--text);">שירים שלא נמצאו (${failedSongs.length})</summary>
-           <ul style="padding-inline-start:18px;line-height:1.7;margin-top:8px;max-height:180px;overflow:auto;">
-             ${failedSongs.map((s) => `<li>${escapeHtml(s.artist)} — ${escapeHtml(s.title)}</li>`).join('')}
+           <summary style="cursor:pointer;color:var(--text);">שירים שלא נוספו (${failedSongs.length})</summary>
+           <ul style="padding-inline-start:18px;line-height:1.7;margin-top:8px;max-height:200px;overflow:auto;">
+             ${failedSongs.map((s) => `<li>${escapeHtml(s.artist || '?')} — ${escapeHtml(s.title)}<span style="color:var(--text-3);font-size:12px;"> (${escapeHtml(reasonLabel(s._reason))})</span></li>`).join('')}
            </ul>
          </details>`
       : '';
