@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0a0a0f" />
+  <meta name="description" content="TK Music - האזן לכל המוזיקה בעולם בעיצוב פרימיום" />
+  <title>TK Music — האזן לכל מוזיקה בעולם</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800;900&family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800;900&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="styles.css" />
+
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23a855f7'/%3E%3Cstop offset='1' stop-color='%23ec4899'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='50' cy='50' r='48' fill='url(%23g)'/%3E%3Ctext x='50' y='66' text-anchor='middle' font-family='Arial Black' font-size='42' fill='white' font-weight='900'%3ETK%3C/text%3E%3C/svg%3E" />
+
+  <!-- Firebase SDK (handles auth: email/password + Google + Firestore) -->
+  <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+  <script>
+    const firebaseConfig = {
+      apiKey: "AIzaSyAuAuYGRN6CABe4Hk-M-2htC5MKltIXABI",
+      authDomain: "tk-music-494714.firebaseapp.com",
+      projectId: "tk-music-494714",
+      storageBucket: "tk-music-494714.firebasestorage.app",
+      messagingSenderId: "42344919984",
+      appId: "1:42344919984:web:796e4f994f6cf024dc9c75"
+    };
+    firebase.initializeApp(firebaseConfig);
+  </script>
+
+  <!-- EmailJS — sends "login successful" emails from tkmusic669@gmail.com -->
+  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script>
+    (function () {
+      if (window.emailjs && typeof emailjs.init === 'function') {
+        emailjs.init({ publicKey: 'fGCK-nJ4t43F4FqUu' });
+      }
+    })();
+  </script>
+</head>
+
+<body class="auth-checking">
+  <!-- Verification banner — shown when a user signed up with email/password
+       hasn't verified yet. Disappears automatically once verified. -->
+  <div class="verify-banner" id="verify-banner" hidden>
+    <div class="verify-banner-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+        <polyline points="22,6 12,13 2,6"/>
+      </svg>
+    </div>
+    <div class="verify-banner-text">
+      <strong>אמת את המייל שלך</strong>
+      <span id="verify-banner-days">נשארו 7 ימים</span>
+    </div>
+    <button class="verify-banner-btn verify-banner-btn-primary" id="verify-banner-check">אמתתי</button>
+    <button class="verify-banner-btn" id="verify-banner-resend">שלח שוב</button>
+  </div>
+
+  <!-- Login overlay (shown until user signs in) -->
+  <div class="auth-overlay" id="auth-overlay" hidden>
+    <div class="auth-bg"></div>
+    <div class="auth-card">
+      <div class="auth-logo">
+        <div class="logo-mark auth-logo-mark">TK</div>
+      </div>
+      <h1 class="auth-title">ברוך הבא ל-<span class="grad">TK Music</span></h1>
+
+      <!-- Tab switcher: Sign In / Sign Up -->
+      <div class="auth-tabs" role="tablist">
+        <button class="auth-tab active" data-tab="signin" role="tab">כניסה</button>
+        <button class="auth-tab" data-tab="signup" role="tab">הרשמה</button>
+      </div>
+
+      <!-- Sign In form -->
+      <form class="auth-form" id="auth-form-signin" autocomplete="on">
+        <div class="auth-field">
+          <label for="signin-email">מייל</label>
+          <input type="email" id="signin-email" name="email" required autocomplete="email" placeholder="name@example.com" />
+        </div>
+        <div class="auth-field">
+          <label for="signin-password">סיסמה</label>
+          <input type="password" id="signin-password" name="password" required autocomplete="current-password" placeholder="••••••••" />
+        </div>
+        <label class="auth-checkbox">
+          <input type="checkbox" id="signin-remember" />
+          <span class="auth-checkbox-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </span>
+          <span class="auth-checkbox-label">זכור אותי</span>
+        </label>
+        <button type="submit" class="auth-submit">
+          <span class="auth-submit-text">כניסה</span>
+          <span class="auth-spinner" hidden></span>
+        </button>
+        <button type="button" class="auth-link" id="forgot-password-btn">שכחתי סיסמה</button>
+      </form>
+
+      <!-- Reset password form -->
+      <form class="auth-form auth-form-reset" id="auth-form-reset" autocomplete="on" hidden>
+        <div class="auth-reset-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </div>
+        <h2 class="auth-reset-title">שחזור סיסמה</h2>
+        <p class="auth-reset-subtitle">הזן את המייל שלך — נשלח אליך קישור לאיפוס הסיסמה</p>
+        <div class="auth-field">
+          <label for="reset-email">מייל</label>
+          <input type="email" id="reset-email" name="email" required autocomplete="email" placeholder="name@example.com" />
+        </div>
+        <button type="submit" class="auth-submit">
+          <span class="auth-submit-text">שלח לי קישור</span>
+          <span class="auth-spinner" hidden></span>
+        </button>
+        <button type="button" class="auth-link" data-back-to="signin">← חזור לכניסה</button>
+      </form>
+
+      <!-- Reset password — success state -->
+      <div class="auth-form auth-reset-success" id="auth-reset-success" hidden>
+        <div class="auth-reset-success-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+            <polyline points="22 4 12 14.01 9 11.01"/>
+          </svg>
+        </div>
+        <h2 class="auth-reset-title">המייל נשלח! 📬</h2>
+        <p class="auth-reset-subtitle">
+          שלחנו קישור לאיפוס הסיסמה אל<br/>
+          <strong id="reset-success-email" dir="ltr"></strong><br/><br/>
+          בדוק את תיבת הדואר שלך (גם בספאם) ולחץ על הקישור כדי לקבוע סיסמה חדשה.
+        </p>
+        <button type="button" class="auth-submit" data-back-to="signin">חזור לכניסה</button>
+      </div>
+
+      <!-- Set new password form — shown when arriving from a password reset email link -->
+      <form class="auth-form auth-form-set-password" id="auth-form-set-password" autocomplete="on" hidden>
+        <div class="auth-reset-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+        </div>
+        <h2 class="auth-reset-title">בחר סיסמה חדשה</h2>
+        <p class="auth-reset-subtitle">
+          איפוס סיסמה עבור<br/>
+          <strong id="set-password-email" dir="ltr"></strong>
+        </p>
+        <div class="auth-field">
+          <label for="set-password-new">סיסמה חדשה (לפחות 6 תווים)</label>
+          <input type="password" id="set-password-new" required minlength="6" autocomplete="new-password" placeholder="••••••••" />
+        </div>
+        <div class="auth-field">
+          <label for="set-password-confirm">אימות סיסמה</label>
+          <input type="password" id="set-password-confirm" required minlength="6" autocomplete="new-password" placeholder="••••••••" />
+        </div>
+        <button type="submit" class="auth-submit">
+          <span class="auth-submit-text">שמור סיסמה</span>
+          <span class="auth-spinner" hidden></span>
+        </button>
+      </form>
+
+      <!-- Password reset success — after a successful password change -->
+      <div class="auth-form auth-set-password-success" id="auth-set-password-success" hidden>
+        <div class="auth-reset-success-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+            <polyline points="22 4 12 14.01 9 11.01"/>
+          </svg>
+        </div>
+        <h2 class="auth-reset-title">הסיסמה הוחלפה! 🎉</h2>
+        <p class="auth-reset-subtitle">עכשיו תוכל להיכנס עם הסיסמה החדשה שלך.</p>
+        <button type="button" class="auth-submit" data-back-to="signin">חזור לכניסה</button>
+      </div>
+
+      <!-- Email verification wall (shown when emailVerified=false) -->
+      <div class="auth-form auth-verify-wall" id="auth-verify-wall" hidden>
+        <div class="auth-reset-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+            <polyline points="22,6 12,13 2,6"/>
+          </svg>
+        </div>
+        <h2 class="auth-reset-title">אמת את המייל שלך</h2>
+        <p class="auth-reset-subtitle">
+          שלחנו קישור אימות אל<br/>
+          <strong id="verify-email" dir="ltr"></strong><br/><br/>
+          לחץ על הקישור במייל כדי להפעיל את החשבון. <strong>בלי אימות לא ניתן להיכנס לאתר.</strong>
+        </p>
+        <button type="button" class="auth-submit" id="verify-check-btn">
+          <span class="auth-submit-text">אמתתי, הכנס אותי</span>
+          <span class="auth-spinner" hidden></span>
+        </button>
+        <button type="button" class="auth-link" id="verify-resend-btn">שלח לי קישור שוב</button>
+        <button type="button" class="auth-link" id="verify-signout-btn">צא והתחבר עם חשבון אחר</button>
+      </div>
+
+      <!-- Sign Up form -->
+      <form class="auth-form" id="auth-form-signup" autocomplete="on" hidden>
+        <div class="auth-field">
+          <label for="signup-name">שם מלא</label>
+          <input type="text" id="signup-name" name="name" required autocomplete="name" placeholder="שם" />
+        </div>
+        <div class="auth-field">
+          <label for="signup-email">מייל</label>
+          <input type="email" id="signup-email" name="email" required autocomplete="email" placeholder="name@example.com" />
+        </div>
+        <div class="auth-field">
+          <label for="signup-password">סיסמה (לפחות 6 תווים)</label>
+          <input type="password" id="signup-password" name="new-password" required autocomplete="new-password" minlength="6" placeholder="••••••••" />
+        </div>
+        <div class="auth-field">
+          <label for="signup-password-confirm">אימות סיסמה</label>
+          <input type="password" id="signup-password-confirm" name="confirm-password" required minlength="6" placeholder="••••••••" />
+        </div>
+        <button type="submit" class="auth-submit">
+          <span class="auth-submit-text">פתיחת חשבון</span>
+          <span class="auth-spinner" hidden></span>
+        </button>
+      </form>
+
+      <!-- Error message -->
+      <div class="auth-error" id="auth-error" hidden></div>
+
+      <!-- Or divider -->
+      <div class="auth-divider"><span>או</span></div>
+
+      <!-- Google sign-in button -->
+      <button class="auth-google-btn" id="google-signin-btn" type="button">
+        <svg class="google-logo" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.44c-.28 1.45-1.12 2.68-2.39 3.51v2.93h3.86c2.26-2.08 3.58-5.16 3.58-8.68z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.86-2.93c-1.07.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.03C3.26 21.3 7.31 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.27 14.36c-.24-.72-.38-1.49-.38-2.36s.14-1.64.38-2.36V6.61H1.29C.47 8.23 0 10.06 0 12s.47 3.77 1.29 5.39l3.98-3.03z"/>
+          <path fill="#EA4335" d="M12 4.74c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.61l3.98 3.03C6.22 6.85 8.87 4.74 12 4.74z"/>
+        </svg>
+        <span>כניסה באמצעות Google</span>
+      </button>
+
+      <p class="auth-footer">בלחיצה על "כניסה" או "פתיחת חשבון" אתה מסכים לתנאי השימוש</p>
+    </div>
+  </div>
+
+  <!-- Mobile top bar -->
+  <header class="mobile-bar">
+    <button class="icon-btn" id="menu-toggle" aria-label="תפריט">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <div class="logo-mini">
+      <div class="logo-mark">TK</div>
+      <span>Music</span>
+    </div>
+    <button class="icon-btn" id="search-mobile-btn" aria-label="חיפוש">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+  </header>
+
+  <div class="app">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="logo">
+        <div class="logo-mark">TK</div>
+        <div class="logo-text">
+          <h1>TK Music</h1>
+          <span>האזן לעולם</span>
+        </div>
+      </div>
+
+      <nav class="nav-primary">
+        <button class="nav-item nav-item-home-mobile" data-view="home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>בית</span>
+        </button>
+        <button class="nav-item active" data-view="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"/></svg>
+          <span>הספרייה שלי</span>
+        </button>
+      </nav>
+
+      <div class="nav-section">
+        <div class="nav-section-header">
+          <span>הפלייליסטים שלי</span>
+          <button class="icon-btn-sm" id="new-playlist-btn" aria-label="צור פלייליסט">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
+
+        <button class="nav-item liked" data-view="liked">
+          <div class="liked-icon">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7-4.5-9.5-9C1 9 2.5 5 6.5 5c2 0 3.5 1 5.5 3 2-2 3.5-3 5.5-3 4 0 5.5 4 4 7-2.5 4.5-9.5 9-9.5 9z"/></svg>
+          </div>
+          <div class="liked-text">
+            <span>שירים אהובים</span>
+            <small id="liked-count">0 שירים</small>
+          </div>
+        </button>
+
+        <div id="playlist-list" class="playlist-list"></div>
+
+        <div class="recommended-divider">
+          <span>מומלצים בשבילך</span>
+        </div>
+        <div id="recommended-list" class="recommended-list">
+          <div class="recommended-skeleton"></div>
+          <div class="recommended-skeleton"></div>
+          <div class="recommended-skeleton"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="settings-link" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>הגדרות</span>
+        </button>
+        <small id="version-tag">TK Music v1.0</small>
+      </div>
+    </aside>
+
+    <!-- Sidebar overlay (mobile) -->
+    <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+    <!-- Main content -->
+    <main class="main">
+      <header class="main-header">
+        <div class="nav-arrows">
+          <button class="round-btn" id="back-btn" aria-label="חזור">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button class="round-btn" id="forward-btn" aria-label="קדימה">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+
+        <div class="header-home-search">
+          <button class="home-btn" id="home-btn" aria-label="בית">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.172L2.586 12.586A1 1 0 0 0 3.293 14.293L4 14.293V20a2 2 0 0 0 2 2h3v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6h3a2 2 0 0 0 2-2v-5.707l.707 0a1 1 0 0 0 .707-1.707L12 3.172z"/></svg>
+          </button>
+          <div class="main-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" id="search-input" placeholder="מה בא לך לשמוע היום?" autocomplete="off" />
+            <div class="search-dropdown" id="search-dropdown" hidden></div>
+          </div>
+        </div>
+      </header>
+
+      <div class="content" id="content">
+        <!-- Views injected by JS -->
+      </div>
+    </main>
+
+    <!-- Now-Playing panel (Spotify-style; visually left in RTL) -->
+    <aside class="now-panel" id="now-panel">
+      <div class="now-panel-header">
+        <div class="now-panel-heading" id="now-panel-heading">מנוגן עכשיו</div>
+        <button class="now-panel-close" id="now-panel-close" aria-label="סגור">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="now-panel-body" id="now-panel-body">
+        <div class="now-panel-content" id="now-panel-content" hidden>
+          <div class="now-panel-art" id="now-panel-art"></div>
+          <div class="now-panel-meta">
+            <div class="now-panel-title" id="now-panel-title"></div>
+            <div class="now-panel-artist" id="now-panel-artist"></div>
+          </div>
+          <div class="now-panel-actions">
+            <button class="now-panel-like" id="now-panel-like" aria-label="הוסף לאהובים">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-4.5-9.5-9C1 9 2.5 5 6.5 5c2 0 3.5 1 5.5 3 2-2 3.5-3 5.5-3 4 0 5.5 4 4 7-2.5 4.5-9.5 9-9.5 9z"/></svg>
+            </button>
+          </div>
+
+          <!-- Related songs (Spotify "Related music videos" style) -->
+          <div class="now-related" id="now-related" hidden>
+            <h3 class="now-related-heading">שירים דומים</h3>
+            <div class="now-related-list" id="now-related-list"></div>
+          </div>
+        </div>
+        <div class="now-panel-empty" id="now-panel-empty">
+          <div class="now-panel-empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <p>בחר שיר כדי לראות אותו כאן</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Player bar -->
+  <!-- Mobile bottom navigation (Spotify-style) — hidden on desktop -->
+  <nav class="bottom-nav" id="bottom-nav" aria-label="ניווט ראשי">
+    <button class="bottom-nav-item" data-bnav="home" aria-label="בית">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 3.172L2.586 12.586A1 1 0 0 0 3.293 14.293L4 14.293V20a2 2 0 0 0 2 2h3v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6h3a2 2 0 0 0 2-2v-5.707l.707 0a1 1 0 0 0 .707-1.707L12 3.172z"/>
+      </svg>
+      <span>בית</span>
+    </button>
+    <button class="bottom-nav-item" data-bnav="search" aria-label="חיפוש">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+      </svg>
+      <span>חיפוש</span>
+    </button>
+    <button class="bottom-nav-item" data-bnav="library" aria-label="הספרייה">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="3" y="3" width="3" height="18" rx="1"/>
+        <rect x="9" y="3" width="3" height="18" rx="1"/>
+        <rect x="15" y="3" width="3" height="18" rx="1" transform="rotate(15 16.5 12)"/>
+      </svg>
+      <span>הספרייה</span>
+    </button>
+    <button class="bottom-nav-item" data-bnav="create" aria-label="יצירה">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      <span>יצירה</span>
+    </button>
+  </nav>
+
+  <footer class="player" id="player-bar">
+    <!-- Mini progress line at the very top (mobile-only visual) -->
+    <div class="mini-progress" id="mini-progress" aria-hidden="true">
+      <div class="mini-progress-fill" id="mini-progress-fill"></div>
+    </div>
+
+    <div class="player-now" id="player-now-tap">
+      <div class="player-art" id="player-art">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
+      <div class="player-meta">
+        <div class="player-title" id="player-title">בחר שיר כדי להתחיל</div>
+        <div class="player-artist" id="player-artist">TK Music</div>
+      </div>
+      <button class="player-like" id="player-like" aria-label="הוסף לאהובים">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-4.5-9.5-9C1 9 2.5 5 6.5 5c2 0 3.5 1 5.5 3 2-2 3.5-3 5.5-3 4 0 5.5 4 4 7-2.5 4.5-9.5 9-9.5 9z"/></svg>
+      </button>
+      <!-- Mobile-only inline buttons in the mini bar (Spotify-style) -->
+      <button class="mini-btn mini-device" id="mini-device-btn" aria-label="התקן">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="9" height="12" rx="2"/><rect x="13" y="9" width="9" height="9" rx="2"/><line x1="6.5" y1="14.5" x2="6.5" y2="14.5"/><circle cx="17.5" cy="13.5" r="1"/></svg>
+      </button>
+      <button class="mini-btn mini-add" id="mini-add-btn" aria-label="הוסף לפלייליסט">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      </button>
+      <button class="mini-btn mini-play" id="mini-play-btn" aria-label="נגן">
+        <svg class="mini-play-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <svg class="mini-pause-icon" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      </button>
+    </div>
+
+    <div class="player-center">
+      <div class="player-controls">
+        <button class="ctrl shuffle" id="shuffle-btn" aria-label="ערבב">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+        </button>
+        <button class="ctrl" id="prev-btn" aria-label="קודם">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
+        <button class="ctrl play-main" id="play-btn" aria-label="נגן">
+          <svg class="play-icon" viewBox="0 0 24 24" width="22" height="22" fill="#0a0a0f" style="display:block"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <svg class="pause-icon" viewBox="0 0 24 24" width="22" height="22" fill="#0a0a0f" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <button class="ctrl" id="next-btn" aria-label="הבא">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
+        <button class="ctrl repeat" id="repeat-btn" aria-label="חזור">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        </button>
+      </div>
+
+      <div class="player-progress">
+        <span class="time" id="time-current">0:00</span>
+        <div class="progress-track" id="progress-track">
+          <div class="progress-fill" id="progress-fill">
+            <div class="progress-thumb" id="progress-thumb"></div>
+          </div>
+        </div>
+        <span class="time" id="time-total">0:00</span>
+      </div>
+    </div>
+
+    <div class="player-extra">
+      <button class="ctrl now-toggle" id="now-toggle" aria-label="לוח השמעה">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6v6H9z" fill="currentColor"/></svg>
+      </button>
+      <button class="ctrl" id="volume-btn" aria-label="ווליום">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/></svg>
+      </button>
+      <div class="volume-track" id="volume-track">
+        <div class="volume-fill" id="volume-fill"></div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Full-screen player (mobile, Spotify-style) — opens when tapping the mini player -->
+  <div class="full-player" id="full-player" hidden>
+    <div class="full-player-bg" id="full-player-bg"></div>
+    <div class="full-player-content">
+      <header class="fp-header">
+        <button class="fp-icon-btn" id="fp-menu-btn" aria-label="עוד">
+          <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+        </button>
+        <div class="fp-header-text">
+          <span class="fp-header-eyebrow">מנוגן עכשיו</span>
+          <span class="fp-header-title" id="fp-header-title">TK Music</span>
+        </div>
+        <button class="fp-icon-btn" id="fp-close-btn" aria-label="סגור">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      </header>
+
+      <div class="fp-art-wrap">
+        <div class="fp-art" id="fp-art">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </div>
+      </div>
+
+      <div class="fp-meta-row">
+        <div class="fp-actions-left">
+          <button class="fp-action-btn" id="fp-add-btn" aria-label="הוסף לפלייליסט">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+          </button>
+          <button class="fp-action-btn" id="fp-dismiss-btn" aria-label="הסר">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="fp-meta">
+          <div class="fp-title" id="fp-title">בחר שיר כדי להתחיל</div>
+          <div class="fp-artist" id="fp-artist">TK Music</div>
+        </div>
+      </div>
+
+      <div class="fp-progress-row">
+        <span class="fp-time" id="fp-time-current">0:00</span>
+        <div class="fp-progress-track" id="fp-progress-track">
+          <div class="fp-progress-fill" id="fp-progress-fill">
+            <div class="fp-progress-thumb"></div>
+          </div>
+        </div>
+        <span class="fp-time" id="fp-time-total">0:00</span>
+      </div>
+
+      <div class="fp-controls">
+        <button class="fp-ctrl" id="fp-shuffle-btn" aria-label="ערבב">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+        </button>
+        <button class="fp-ctrl fp-skip" id="fp-prev-btn" aria-label="קודם">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="4" y="4" width="2" height="16"/></svg>
+        </button>
+        <button class="fp-ctrl fp-play" id="fp-play-btn" aria-label="נגן">
+          <svg class="fp-play-icon" viewBox="0 0 24 24" fill="#0a0a0f"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <svg class="fp-pause-icon" viewBox="0 0 24 24" fill="#0a0a0f" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+        </button>
+        <button class="fp-ctrl fp-skip" id="fp-next-btn" aria-label="הבא">
+          <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="18" y="4" width="2" height="16"/></svg>
+        </button>
+        <button class="fp-ctrl" id="fp-repeat-btn" aria-label="חזור">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden YouTube player -->
+  <div id="yt-player-container" class="yt-hidden">
+    <div id="yt-player"></div>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal" id="modal">
+    <div class="modal-overlay"></div>
+    <div class="modal-content">
+      <button class="modal-close" id="modal-close" aria-label="סגור">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast"></div>
+
+  <!-- Context menu -->
+  <div class="context-menu" id="context-menu"></div>
+
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script src="app.js"></script>
+</body>
+</html>

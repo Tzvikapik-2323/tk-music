@@ -1,0 +1,9 @@
+# Netlify build config
+# - Functions live in netlify/functions/* (default location, made explicit)
+# - Cache the iTunes proxy at the edge so Apple gets hit at most a few times per hour
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"

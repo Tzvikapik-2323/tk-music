@@ -1,0 +1,25 @@
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Dependencies (if Vercel/Netlify build adds any)
+node_modules/
+
+# Local environment / secrets
+.env
+.env.local
+.env.*.local
+
+# Build artifacts
+.netlify/
+.vercel/
+
+# Claude session metadata
+.claude/
