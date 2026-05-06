@@ -411,6 +411,57 @@ function showToast(msg) {
    Search (Piped API with fallback)
    ========================================================================== */
 
+// Aggressive heuristic that decides whether a YouTube/Invidious result is
+// actually a music track (vs. a TV episode, movie, podcast, news clip, etc).
+// We keep the filter CONSERVATIVE: better to keep a borderline music video
+// than to drop a real song. So we only reject when there's a clear signal
+// it's not music.
+const NON_MUSIC_TITLE_KEYWORDS = [
+  // Hebrew TV / movies / podcasts / news / vlogs
+  'פרק ', 'עונה ', 'סדרה', 'הסדרה', 'סרט מלא', 'הסרט המלא', 'טריילר',
+  'פודקאסט', 'הפודקאסט', 'ראיון', 'תוכנית', 'התוכנית', 'חדשות', 'דוקומנטרי',
+  'הרצאה', 'מערכון', 'סטנדאפ', 'ולוג', 'הליקופטר', 'מחזמר', 'הצגה',
+  // English equivalents
+  'episode ', ' s0', ' season ', 'season ', 'trailer', 'official trailer',
+  'podcast', 'interview', 'vlog ', 'documentary', 'reaction', 'reacts',
+  'tutorial', 'gameplay', 'walkthrough', 'review', 'unboxing', 'news ',
+  'breaking news', 'highlights', 'recap',
+];
+function looksLikeMusic(item) {
+  if (!item) return false;
+  const title = String(item.title || '').toLowerCase();
+  const artist = String(item.artist || '').toLowerCase();
+  const dur = Number(item.duration || 0);
+
+  // Duration heuristic — songs are typically 30s..12m. Episodes/movies are longer.
+  // (We don't reject 0 because some sources don't return a duration.)
+  if (dur > 0) {
+    if (dur > 12 * 60) return false; // > 12 min → likely TV/movie/podcast
+    if (dur < 25)      return false; // < 25 sec → likely a Short / clip / ad
+  }
+
+  // Title-keyword block — if the title contains a TV/movie marker, reject.
+  for (const kw of NON_MUSIC_TITLE_KEYWORDS) {
+    if (title.includes(kw)) return false;
+  }
+  // Block ranges like "פרק 8" / "Ep. 12" with numbers attached
+  if (/\bפרק\s*\d/i.test(item.title || '')) return false;
+  if (/\bep\.?\s*\d/i.test(item.title || '')) return false;
+  if (/\bs\d+e\d+\b/i.test(item.title || '')) return false;
+
+  // Channel-name signal — block obvious TV / news / sports channels
+  const tvChannelHints = [
+    'ערוץ הילדים', 'ערוץ ילדים', 'ערוץ התכניות', 'ערוץ התוכניות',
+    'התכניות של ילדים', 'דרמה', 'reshet', 'keshet', 'kan11', 'channel 13',
+    'news', 'חדשות', 'ynet', 'mako', 'sports', 'ספורט', 'i24',
+  ];
+  for (const hint of tvChannelHints) {
+    if (artist.includes(hint)) return false;
+  }
+
+  return true;
+}
+
 const Search = {
   cache: new Map(),
 
@@ -459,7 +510,7 @@ const Search = {
         duration: durations[id] || 0,
         thumbnail: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
       };
-    }).filter((t) => t.id);
+    }).filter((t) => t.id && looksLikeMusic(t));
   },
 
   async queryViaInvidious(q) {
@@ -502,7 +553,8 @@ const Search = {
               artistAvatar: avatarUrl,
               artistChannelId: it.authorId || null,
             };
-          });
+          })
+          .filter(looksLikeMusic);
       } catch (e) { lastErr = e; continue; }
     }
     throw { code: 'INVIDIOUS_DOWN', lastErr };
@@ -5125,13 +5177,19 @@ const UI = {
     });
   },
 
-  // Run the actual import — searches and adds tracks with progress UI
+  // Run the actual import — searches and adds tracks with progress UI.
+  // Improvements:
+  //  - Retry on transient failures (Invidious flakes / network blips)
+  //  - Smarter matching: score by title + artist match, not just title
+  //  - Track failed songs and offer a retry-pass at the end
+  //  - Fall back to a stripped/looser query when the strict one returns nothing
   async runSpotifyImport(playlistName, songs) {
     const playlist = Playlists.create(playlistName);
     const total = songs.length;
     let done = 0;
     let added = 0;
     let failed = 0;
+    const failedSongs = []; // for the retry pass
 
     Modal.show(`
       <h3>מייבא פלייליסט...</h3>
@@ -5156,42 +5214,140 @@ const UI = {
     let cancelled = false;
     $('#ip-cancel').addEventListener('click', () => { cancelled = true; });
 
-    // Sequential processing — each result goes into the playlist immediately so
-    // the user can see progress in the sidebar count.
-    for (const song of songs) {
-      if (cancelled) break;
+    // Fuzzy text comparison — strip parens, brackets, punctuation, lowercase
+    const normalize = (s) => String(s || '')
+      .toLowerCase()
+      .replace(/\([^)]*\)/g, ' ')        // (feat. X)
+      .replace(/\[[^\]]*\]/g, ' ')       // [Remastered]
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ') // strip punctuation, keep letters/digits
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Score how well a result matches the requested song. Higher = better.
+    const scoreMatch = (result, song) => {
+      const rTitle = normalize(result.title);
+      const rArtist = normalize(result.artist);
+      const sTitle = normalize(song.title);
+      const sArtist = normalize(song.artist);
+      let score = 0;
+      // Title match
+      if (rTitle === sTitle) score += 50;
+      else if (rTitle.includes(sTitle)) score += 30;
+      else {
+        const titleWords = sTitle.split(' ').filter((w) => w.length > 2);
+        const overlap = titleWords.filter((w) => rTitle.includes(w)).length;
+        if (titleWords.length) score += (overlap / titleWords.length) * 20;
+      }
+      // Artist match
+      const sArtistFirst = sArtist.split(',')[0].trim(); // "Drake, Future" -> "drake"
+      if (rArtist.includes(sArtistFirst) || rTitle.includes(sArtistFirst)) score += 25;
+      // Bonus: official-looking results (verified channel)
+      if (result.artistVerified) score += 8;
+      // Penalty: live performances when the user wants the studio version
+      if (/\blive\b/i.test(result.title) && !/\blive\b/i.test(song.title)) score -= 6;
+      return score;
+    };
+
+    // One song → return matched track (or null). Tries strict query, then loose.
+    const findBestMatch = async (song) => {
+      const queries = [
+        `${song.artist} ${song.title}`.trim(),
+        // Loose fallback — drop parenthetical extras from title
+        `${song.artist} ${normalize(song.title)}`.trim(),
+        // Last resort — just the title
+        song.title.trim(),
+      ];
+      for (const q of queries) {
+        // Retry transient failures up to 2 times with a short backoff
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const results = await Search.query(q);
+            if (results && results.length) {
+              const ranked = results
+                .map((r) => ({ r, s: scoreMatch(r, song) }))
+                .sort((a, b) => b.s - a.s);
+              if (ranked[0] && ranked[0].s >= 15) return ranked[0].r;
+              // If no good match on the strict query, bail to the next query
+              break;
+            }
+            break; // empty results → next fallback query
+          } catch (e) {
+            // Transient error — wait and retry
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
+      }
+      return null;
+    };
+
+    // Process one song: search + add to playlist if found
+    const processSong = async (song) => {
       const ipNow = $('#ip-now'); if (ipNow) ipNow.textContent = `🔍 ${song.artist} — ${song.title}`;
       try {
-        const query = `${song.artist} ${song.title}`.trim();
-        const results = await Search.query(query);
-        if (results && results.length) {
-          // Pick the best match: prefer one whose title contains the song name
-          const tLower = song.title.toLowerCase();
-          let best = results.find((r) => (r.title || '').toLowerCase().includes(tLower));
-          if (!best) best = results[0];
-          // Avoid duplicates within the same playlist
+        const best = await findBestMatch(song);
+        if (best) {
           const fresh = Playlists.get(playlist.id);
           if (fresh && !fresh.tracks.some((t) => t.id === best.id)) {
             fresh.tracks.push(best);
             try { Storage.savePlaylists(); } catch (e) {}
-            added++;
+            return true;
           }
-        } else {
-          failed++;
+          return true; // already in playlist counts as success
         }
-      } catch (e) {
-        failed++;
-      }
+      } catch (_) { /* fall through to fail */ }
+      return false;
+    };
+
+    // Sequential pass with a tiny inter-song delay (politeness to Invidious;
+    // burst requests sometimes get rate-limited).
+    for (const song of songs) {
+      if (cancelled) break;
+      const ok = await processSong(song);
+      if (ok) added++;
+      else { failed++; failedSongs.push(song); }
+
       done++;
       const fill = $('#ip-fill'); if (fill) fill.style.width = `${(done / total) * 100}%`;
       const cur = $('#ip-current'); if (cur) cur.textContent = done;
       const a = $('#ip-added'); if (a) a.textContent = added;
       const f = $('#ip-failed'); if (f) f.textContent = failed;
+
+      // Yield + small spacing between songs so the API doesn't get hammered
+      await new Promise((r) => setTimeout(r, 120));
+    }
+
+    // Retry pass — try the failed songs once more (network glitches, rate
+    // limit cooldown). If still failing, accept the loss.
+    if (!cancelled && failedSongs.length) {
+      const ipNow = $('#ip-now'); if (ipNow) ipNow.textContent = `🔄 ניסיון שני (${failedSongs.length} שירים)...`;
+      const retryList = [...failedSongs];
+      failedSongs.length = 0;
+      for (const song of retryList) {
+        if (cancelled) break;
+        await new Promise((r) => setTimeout(r, 250));
+        const ok = await processSong(song);
+        if (ok) {
+          added++; failed--;
+          const a = $('#ip-added'); if (a) a.textContent = added;
+          const f = $('#ip-failed'); if (f) f.textContent = failed;
+        } else {
+          failedSongs.push(song);
+        }
+      }
     }
 
     UI.renderSidebar();
 
-    // Final summary
+    // Final summary — list which songs failed so the user can manually search
+    const failedList = failedSongs.length
+      ? `<details style="margin-top:14px;color:var(--text-2);font-size:13px;">
+           <summary style="cursor:pointer;color:var(--text);">שירים שלא נמצאו (${failedSongs.length})</summary>
+           <ul style="padding-inline-start:18px;line-height:1.7;margin-top:8px;max-height:180px;overflow:auto;">
+             ${failedSongs.map((s) => `<li>${escapeHtml(s.artist)} — ${escapeHtml(s.title)}</li>`).join('')}
+           </ul>
+         </details>`
+      : '';
+
     Modal.show(`
       <h3>${cancelled ? 'הייבוא בוטל' : 'הייבוא הושלם!'} 🎉</h3>
       <p style="color:var(--text-2);font-size:14px;line-height:1.7;margin:10px 0 18px;">
@@ -5199,6 +5355,7 @@ const UI = {
         ${failed ? `✗ <b>${failed}</b> שירים לא נמצאו ב-YouTube.<br/>` : ''}
         ${cancelled ? `⏸ הופסק לאחר ${done} מתוך ${total} שירים.` : ''}
       </p>
+      ${failedList}
       <div class="modal-actions">
         <button class="btn btn-ghost" id="modal-cancel">סגור</button>
         <button class="btn btn-primary" id="ip-open">פתח את הפלייליסט</button>
