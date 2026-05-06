@@ -510,7 +510,9 @@ const Search = {
         duration: durations[id] || 0,
         thumbnail: sn.thumbnails?.medium?.url || sn.thumbnails?.default?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
       };
-    }).filter((t) => t.id && looksLikeMusic(t));
+    }).filter((t) => t.id);
+    // NOTE: Music filtering happens in Search.query so callers (e.g. Spotify
+    // import) can opt out via { unfiltered: true } and get raw results.
   },
 
   async queryViaInvidious(q) {
@@ -553,8 +555,8 @@ const Search = {
               artistAvatar: avatarUrl,
               artistChannelId: it.authorId || null,
             };
-          })
-          .filter(looksLikeMusic);
+          });
+        // NOTE: filter applied in Search.query — see comment above for why.
       } catch (e) { lastErr = e; continue; }
     }
     throw { code: 'INVIDIOUS_DOWN', lastErr };
@@ -719,34 +721,44 @@ const Search = {
     return null;
   },
 
-  async query(q) {
+  async query(q, opts = {}) {
+    // Cache stores RAW results from the search backend; the music filter
+    // is applied at output time so we can opt out (e.g. Spotify import).
     const key = `q::${q}`;
-    if (Search.cache.has(key)) return Search.cache.get(key);
+    let items;
+    if (Search.cache.has(key)) {
+      items = Search.cache.get(key);
+    } else {
+      items = null;
 
-    // If user has set a YouTube API key, prefer it (richer/faster)
-    if (State.apiKey) {
-      try {
-        const items = await Search.queryViaYouTubeApi(q);
-        Search.cache.set(key, items);
-        return items;
-      } catch (e) {
-        if (e.code === 'BAD_KEY') {
-          // Bad key — fall through to Invidious silently
-        } else if (e.code === 'QUOTA_OR_FORBIDDEN') {
-          // Quota burned — fall through to Invidious silently
+      // If user has set a YouTube API key, prefer it (richer/faster)
+      if (State.apiKey) {
+        try {
+          items = await Search.queryViaYouTubeApi(q);
+        } catch (e) {
+          if (e.code === 'BAD_KEY' || e.code === 'QUOTA_OR_FORBIDDEN') {
+            // Fall through to Invidious silently
+          }
+          // Network errors also fall through
         }
-        // Network errors also fall through
       }
+
+      // Primary path: Invidious (no key, just works)
+      if (items === null) {
+        try {
+          items = await Search.queryViaInvidious(q);
+        } catch (e) {
+          throw new Error('שרתי המוזיקה לא זמינים כרגע. נסה שוב בעוד רגע.');
+        }
+      }
+      Search.cache.set(key, items);
     }
 
-    // Primary path: Invidious (no key, just works)
-    try {
-      const items = await Search.queryViaInvidious(q);
-      Search.cache.set(key, items);
-      return items;
-    } catch (e) {
-      throw new Error('שרתי המוזיקה לא זמינים כרגע. נסה שוב בעוד רגע.');
-    }
+    // Default: filter to music-only. Callers that already KNOW they want a
+    // music match (Spotify import) pass { unfiltered: true } and get the
+    // raw set so the filter doesn't accidentally drop their song.
+    if (opts.unfiltered) return items;
+    return items.filter(looksLikeMusic);
   },
 };
 
@@ -5345,6 +5357,8 @@ const UI = {
     };
 
     // One song → return matched track (or null). Tries strict query, then loose.
+    // Pass unfiltered:true so the music filter doesn't discard a perfectly
+    // valid song just because its YouTube top-result has unusual metadata.
     const findBestMatch = async (song) => {
       const queries = [
         `${song.artist} ${song.title}`.trim(),
@@ -5353,17 +5367,27 @@ const UI = {
         // Last resort — just the title
         song.title.trim(),
       ];
+      // Track the best result across all query attempts so we can use it as
+      // a final fallback even when the score is low.
+      let bestEverResult = null;
+      let bestEverScore = -Infinity;
       for (const q of queries) {
         // Retry transient failures up to 2 times with a short backoff
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const results = await Search.query(q);
+            const results = await Search.query(q, { unfiltered: true });
             if (results && results.length) {
               const ranked = results
                 .map((r) => ({ r, s: scoreMatch(r, song) }))
                 .sort((a, b) => b.s - a.s);
-              if (ranked[0] && ranked[0].s >= 15) return ranked[0].r;
-              // If no good match on the strict query, bail to the next query
+              const top = ranked[0];
+              if (top && top.s > bestEverScore) {
+                bestEverScore = top.s;
+                bestEverResult = top.r;
+              }
+              // Strong match — short-circuit and return immediately
+              if (top && top.s >= 12) return top.r;
+              // Weak match — try the next fallback query
               break;
             }
             break; // empty results → next fallback query
@@ -5373,7 +5397,10 @@ const UI = {
           }
         }
       }
-      return null;
+      // Final fallback: if no query produced a strong score, use the best
+      // candidate we've seen across all attempts. Better an imperfect match
+      // than losing the song from the playlist entirely.
+      return bestEverResult;
     };
 
     // Process one song: search + add to playlist if found
